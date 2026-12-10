@@ -1,0 +1,51 @@
+# Baut Scribo für den Mac: holt das vorbereitete Paket aus dem Entwurf eines Releases, baut die
+# dmg-Datei, startet die App zur Probe und hängt die Datei an den Entwurf.
+# Gestartet von scripts/release-mac.mjs (im privaten Projekt).
+name: Mac
+run-name: Scribo ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Entwurf, z.B. mac-v1.27.0
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Paket holen
+        run: |
+          gh release download "$TAG" --pattern paket.zip
+          unzip -q paket.zip -d app
+      - name: Abhängigkeiten
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Bauen
+        working-directory: app
+        run: npx electron-builder --mac --arm64 --config electron-builder.mac.yml --publish never
+      - name: Signatur prüfen
+        working-directory: app
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/Scribo.app
+          lipo -archs dist/mac-arm64/Scribo.app/Contents/MacOS/Scribo
+      - name: Zur Probe starten
+        working-directory: app
+        run: node check.mjs
+      - name: Bilder der Probe
+        if: always()
+        working-directory: app
+        run: |
+          if [ -d probe ]; then
+            zip -qr probe.zip probe
+            gh release upload "$TAG" probe.zip --clobber
+          fi
+      - name: Anhängen
+        working-directory: app
+        run: gh release upload "$TAG" dist/*.dmg --clobber
